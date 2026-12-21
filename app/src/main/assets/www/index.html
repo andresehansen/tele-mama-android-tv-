@@ -1842,7 +1842,66 @@
       switchChannelSource();
     });
 
+    let parentSpeechUnlocked = false;
+    function unlockParentSpeech() {
+      if (parentSpeechUnlocked || !("speechSynthesis" in window)) return;
+      try {
+        const u = new SpeechSynthesisUtterance("");
+        u.volume = 0;
+        u.lang = "es-AR";
+        window.speechSynthesis.speak(u);
+        parentSpeechUnlocked = true;
+      } catch (_) {}
+    }
+    function cancelParentSpeech() {
+      if ("speechSynthesis" in window) {
+        try { window.speechSynthesis.cancel(); } catch (_) {}
+      }
+    }
+    window.addEventListener("message", (event) => {
+      const data = event && event.data;
+      if (!data || typeof data !== "object") return;
+      if (data.type === "inforio-say") {
+        if (event.source) {
+          try { event.source.postMessage({ type: "inforio-say-ack" }, "*"); } catch (_) {}
+        }
+        if (!("speechSynthesis" in window)) {
+          if (event.source) {
+            try { event.source.postMessage({ type: "inforio-say-done" }, "*"); } catch (_) {}
+          }
+          return;
+        }
+        try {
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.resume();
+          const u = new SpeechSynthesisUtterance(data.text || "");
+          const voices = window.speechSynthesis.getVoices();
+          const v = ["es-AR", "es-US", "es-MX", "es-ES"]
+            .map(l => voices.find(x => x.lang.replace("_", "-") === l))
+            .find(Boolean) || voices.find(x => x.lang.startsWith("es")) || null;
+          u.lang = v ? v.lang : (data.lang || "es-AR");
+          if (v) u.voice = v;
+          u.rate = data.rate || 0.95;
+          const done = () => {
+            if (event.source) {
+              try { event.source.postMessage({ type: "inforio-say-done" }, "*"); } catch (_) {}
+            }
+          };
+          u.onend = done;
+          u.onerror = done;
+          window.speechSynthesis.speak(u);
+        } catch (_) {
+          if (event.source) {
+            try { event.source.postMessage({ type: "inforio-say-done" }, "*"); } catch (_) {}
+          }
+        }
+      } else if (data.type === "inforio-cancel") {
+        cancelParentSpeech();
+      }
+    });
+
     function openChannel(index, skipHubAutoOpen = false) {
+      unlockParentSpeech();
       const wasHomeVisible = viewHome.style.display !== "none";
       if (currentIndex !== null && currentIndex !== index) {
         previousIndex = currentIndex;
@@ -2115,6 +2174,7 @@
         blackScreenTimeout = null;
       }
 
+      cancelParentSpeech();
       video.pause();
       video.removeAttribute("src");
       video.load();
@@ -2301,6 +2361,7 @@
         hlsInstance.destroy();
         hlsInstance = null;
       }
+      cancelParentSpeech();
       video.pause();
       video.removeAttribute("src");
       video.load();
